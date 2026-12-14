@@ -18,6 +18,7 @@ from src.bot.keyboards import (
     secretary_transcribe_keyboard,
 )
 from src.bot.locales import t
+from src.bot.services.alerts import ActivityAlerts
 from src.bot.services.audio import extract_audio, get_audio_duration
 from src.bot.services.notifier import AdminNotifier
 from src.bot.services.pricing import Pricing
@@ -46,8 +47,10 @@ class SecretaryHandler:
         ffmpeg_timeout: int = 120,
         file_download_timeout: int = 60,
         pricing: Pricing | None = None,
+        alerts: ActivityAlerts | None = None,
     ) -> None:
         self._pricing = pricing or Pricing()
+        self._alerts = alerts
         self._transcriber = transcriber
         self._notifier = notifier
         self._stats_db = stats_db
@@ -615,7 +618,7 @@ class SecretaryHandler:
                 owner_user.id, owner_user.username, duration or 0
             )
             billed = transcript.billed_seconds or duration or 0
-            await self._stats_db.record_event(UsageEvent(
+            event = UsageEvent(
                 user_id=owner_user.id,
                 username=owner_user.username,
                 kind=KIND_TRANSCRIPTION,
@@ -625,7 +628,10 @@ class SecretaryHandler:
                 upload_bytes=file_size(audio_path),
                 output_chars=len(transcript.text),
                 cost_usd=self._pricing.transcription_cost(billed),
-            ))
+            )
+            await self._stats_db.record_event(event)
+            if self._alerts is not None:
+                await self._alerts.check_usage(event)
 
             # Send transcription as a bare expandable blockquote so it
             # takes minimal visual space in the chat.

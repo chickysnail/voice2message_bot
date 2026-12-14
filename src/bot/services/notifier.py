@@ -12,6 +12,10 @@ class AdminNotifier:
         self._bot = bot
         self._admin_user_ids = admin_user_ids
 
+    @property
+    def admin_user_ids(self) -> list[int]:
+        return self._admin_user_ids
+
     async def notify_error(
         self,
         error_type: str,
@@ -40,11 +44,13 @@ class AdminNotifier:
             except Exception:
                 logger.exception("Failed to notify admin %d", admin_id)
 
-    async def notify_admins(self, message: str) -> None:
-        """Send a plain message to all admins."""
+    async def notify_admins(self, message: str, silent: bool = False) -> None:
+        """Send a plain message to all admins; `silent` skips the sound."""
         for admin_id in self._admin_user_ids:
             try:
-                await self._bot.send_message(chat_id=admin_id, text=message)
+                await self._bot.send_message(
+                    chat_id=admin_id, text=message, disable_notification=silent
+                )
             except Exception:
                 logger.exception("Failed to notify admin %d", admin_id)
 

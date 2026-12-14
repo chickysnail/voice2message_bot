@@ -40,3 +40,9 @@ async def test_notify_error_handles_send_failure(mock_bot: MagicMock) -> None:
     notifier = AdminNotifier(bot=mock_bot, admin_user_ids=[111])
     # Should not raise
     await notifier.notify_error(error_type="Some error")
+
+
+async def test_notify_admins_silent(mock_bot: MagicMock) -> None:
+    notifier = AdminNotifier(bot=mock_bot, admin_user_ids=[111])
+    await notifier.notify_admins("report", silent=True)
+    assert mock_bot.send_message.call_args.kwargs["disable_notification"] is True

@@ -40,6 +40,7 @@ from src.bot.keyboards import (
     voiceover_keyboard,
 )
 from src.bot.locales import t
+from src.bot.services.alerts import ActivityAlerts
 from src.bot.services.audio import extract_audio, get_audio_duration
 from src.bot.services.export import generate_html, generate_srt, generate_txt
 from src.bot.services.media_download import (
@@ -147,6 +148,7 @@ class BotHandlers:
         donation_nudge_usd: float = 1.0,
         donation_nudge_interval_seconds: int = 14 * 86400,
         dashboard_url: str | None = None,
+        alerts: ActivityAlerts | None = None,
         voiceover: bool = False,
     ) -> None:
         self._transcriber = transcriber
@@ -164,6 +166,7 @@ class BotHandlers:
         self._donation_nudge_usd = donation_nudge_usd
         self._donation_nudge_interval = donation_nudge_interval_seconds
         self._dashboard_url = dashboard_url
+        self._alerts = alerts
         # Offer to voice plain text in the bot author's voice (see voiceover.py).
         self._voiceover = voiceover
 
@@ -511,7 +514,7 @@ class BotHandlers:
         """Update the per-user totals and log a usage event."""
         await self._stats_db.record_usage(user.id, user.username, duration or 0)
         billed = transcript.billed_seconds or duration or 0
-        await self._stats_db.record_event(UsageEvent(
+        event = UsageEvent(
             user_id=user.id,
             username=user.username,
             kind=KIND_TRANSCRIPTION,
@@ -521,7 +524,10 @@ class BotHandlers:
             upload_bytes=upload_bytes,
             output_chars=len(transcript.text),
             cost_usd=self._pricing.transcription_cost(billed),
-        ))
+        )
+        await self._stats_db.record_event(event)
+        if self._alerts is not None:
+            await self._alerts.check_usage(event)
 
     async def _user_cost(self, user_id: int) -> float:
         """Estimated API spend on this user, all time.

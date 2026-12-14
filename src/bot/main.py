@@ -19,6 +19,7 @@ from src.bot.admin.web import AdminDashboard
 from src.bot.config import Settings
 from src.bot.handlers import BotHandlers
 from src.bot.secretary import PROMPT_TTL_SECONDS, SecretaryHandler
+from src.bot.services.alerts import MB, ActivityAlerts, AlertThresholds
 from src.bot.services.local_bot_api import LocalBotApiServer
 from src.bot.services.media_download import (
     INSTAGRAM,
@@ -33,6 +34,7 @@ from src.bot.services.pricing import Pricing
 from src.bot.services.summarization import OpenAISummarizer
 from src.bot.services.transcription import ElevenLabsTranscriber
 from src.bot.services.tts import ElevenLabsSpeech
+from src.bot.services.weekly_report import WeeklyReport
 from src.bot.storage.media_audio_store import MediaAudioStore
 from src.bot.storage.statistics import StatisticsDB
 from src.bot.storage.transcription_store import TranscriptionStore
@@ -133,6 +135,25 @@ def main() -> None:
     application = builder.build()
 
     notifier = AdminNotifier(application.bot, settings.admin_user_ids)
+    alerts = ActivityAlerts(
+        notifier,
+        stats_db,
+        AlertThresholds(
+            new_users=settings.alert_new_users,
+            long_audio_seconds=settings.alert_long_audio_minutes * 60,
+            large_file_bytes=settings.alert_large_file_mb * MB,
+            hourly_transcriptions=settings.alert_hourly_transcriptions,
+            daily_audio_seconds=settings.alert_daily_audio_minutes * 60,
+        ),
+        enabled=settings.admin_alerts,
+    )
+    weekly_report = WeeklyReport(
+        notifier,
+        stats_db,
+        weekday=settings.weekly_report_weekday,
+        hour_utc=settings.weekly_report_hour_utc,
+        enabled=settings.weekly_report,
+    )
 
     voiceover: VoiceoverHandler | None = None
     if settings.tts_voice_id:
@@ -171,6 +192,7 @@ def main() -> None:
         donation_nudge_usd=settings.donation_nudge_usd,
         donation_nudge_interval_seconds=settings.donation_nudge_interval_days * 86400,
         dashboard_url=settings.dashboard_url,
+        alerts=alerts,
         voiceover=voiceover is not None,
     )
 
@@ -183,6 +205,7 @@ def main() -> None:
         ffmpeg_timeout=settings.ffmpeg_timeout,
         file_download_timeout=settings.file_download_timeout,
         pricing=pricing,
+        alerts=alerts,
     )
 
     dashboard = AdminDashboard(
@@ -191,6 +214,18 @@ def main() -> None:
         bot_token=settings.telegram_bot_token,
         admin_ids=settings.admin_user_ids,
         elevenlabs_api_key=settings.elevenlabs_api_key,
+    )
+
+    # Sees every private message before the handlers below (group -1 runs
+    # first and doesn't stop them), to spot new users. Non-blocking, so the
+    # user's reply doesn't wait on the admin DM.
+    application.add_handler(
+        MessageHandler(
+            filters.ChatType.PRIVATE & filters.UpdateType.MESSAGE,
+            alerts.on_private_message,
+            block=False,
+        ),
+        group=-1,
     )
 
     # Register handlers
@@ -278,6 +313,7 @@ def main() -> None:
     health_runner: web.AppRunner | None = None
     cleanup_task: asyncio.Task[None] | None = None
     bot_api_cleanup_task: asyncio.Task[None] | None = None
+    weekly_report_task: asyncio.Task[None] | None = None
     heartbeat = Heartbeat(
         settings.heartbeat_url,
         settings.heartbeat_interval_seconds,
@@ -296,7 +332,7 @@ def main() -> None:
             await asyncio.sleep(3600)
 
     async def post_init(app: Application) -> None:  # type: ignore[type-arg]
-        nonlocal health_runner, cleanup_task, bot_api_cleanup_task
+        nonlocal health_runner, cleanup_task, bot_api_cleanup_task, weekly_report_task
         await stats_db.initialize()
 
         # Start health check server
@@ -325,6 +361,7 @@ def main() -> None:
             bot_api_cleanup_task = asyncio.create_task(
                 bot_api.delete_old_downloads_forever()
             )
+        weekly_report_task = asyncio.create_task(weekly_report.run_forever())
 
         # Pings an external monitor while alive; a crash stops the pings and the
         # monitor is what raises the alert.
@@ -350,6 +387,8 @@ def main() -> None:
             cleanup_task.cancel()
         if bot_api_cleanup_task is not None:
             bot_api_cleanup_task.cancel()
+        if weekly_report_task is not None:
+            weekly_report_task.cancel()
         if health_runner:
             await health_runner.cleanup()
         await stats_db.close()
