@@ -45,11 +45,12 @@ async def week_stats(db: StatisticsDB, start: datetime, end: datetime) -> WeekSt
     span = (_sql(start), _sql(end))
     [(transcriptions, audio, active, cost)] = await db.fetchall(
         """
-        SELECT COALESCE(SUM(kind = ?), 0), COALESCE(SUM(audio_seconds), 0),
+        SELECT COALESCE(SUM(kind = ?), 0),
+               COALESCE(SUM(CASE WHEN kind = ? THEN audio_seconds ELSE 0 END), 0),
                COUNT(DISTINCT user_id), COALESCE(SUM(cost_usd), 0)
         FROM usage_events WHERE created_at >= ? AND created_at < ?
         """,
-        (KIND_TRANSCRIPTION, *span),
+        (KIND_TRANSCRIPTION, KIND_TRANSCRIPTION, *span),
     )
     [(new_users,)] = await db.fetchall(
         "SELECT COUNT(*) FROM known_users WHERE first_seen_at >= ? AND first_seen_at < ?",

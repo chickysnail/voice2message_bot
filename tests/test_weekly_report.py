@@ -10,7 +10,12 @@ import pytest
 from src.bot.admin.data import SQL_TIME
 from src.bot.services.notifier import AdminNotifier
 from src.bot.services.weekly_report import WeeklyReport, build_report
-from src.bot.storage.statistics import KIND_SUMMARIZATION, KIND_TRANSCRIPTION, StatisticsDB
+from src.bot.storage.statistics import (
+    KIND_SPEECH,
+    KIND_SUMMARIZATION,
+    KIND_TRANSCRIPTION,
+    StatisticsDB,
+)
 
 # Monday; the report ending here covers Mon 16 – Sun 22 Nov 2026.
 END = datetime(2026, 11, 23, tzinfo=UTC)
@@ -85,6 +90,18 @@ async def test_report_compares_with_last_week_and_average(db: StatisticsDB) -> N
     assert "Donations: 0 ⭐" in report
     assert "Top users: @alice 30m 0s (3) · 2 10m 0s (1)" in report
     assert "Sources: voice 3 · secretary 1" in report
+
+
+async def test_voiceover_audio_is_not_counted_as_transcribed(db: StatisticsDB) -> None:
+    this_week = END - WEEK
+    await _events(db, this_week, 2)
+    await _events(db, this_week, 1, kind=KIND_SPEECH, source="text")
+
+    report = await build_report(db, END)
+
+    assert "Transcriptions: 2 " in report
+    assert "Audio: 20m 0s " in report
+    assert "API cost: ~$0.30" in report  # voiceovers do count toward cost
 
 
 async def test_young_history_is_not_compared(db: StatisticsDB) -> None:
