@@ -66,6 +66,23 @@ class Settings(BaseSettings):
     donation_nudge_usd: float = 1.0
     donation_nudge_interval_days: int = 14
 
+    # DMs to admins about unusual activity: new users, long or large uploads,
+    # one user transcribing a lot. ADMIN_ALERTS=false mutes all of them; a
+    # threshold of 0 (or ALERT_NEW_USERS=false) mutes just that one.
+    admin_alerts: bool = True
+    alert_new_users: bool = True
+    alert_long_audio_minutes: int = 30
+    alert_large_file_mb: int = 100
+    alert_hourly_transcriptions: int = 15
+    alert_daily_audio_minutes: int = 120
+
+    # Silent weekly usage report to admins, compared with the week before and
+    # the 4-week average. Sent on WEEKLY_REPORT_WEEKDAY (0 = Monday) at
+    # WEEKLY_REPORT_HOUR_UTC and covers the 7 days before that day (UTC).
+    weekly_report: bool = True
+    weekly_report_weekday: int = 0
+    weekly_report_hour_utc: int = 7
+
     # Timeouts in seconds
     transcription_timeout: int = 900  # 15 min (long audio can take a while)
     summarization_timeout: int = 60

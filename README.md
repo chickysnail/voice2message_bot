@@ -9,7 +9,8 @@ A Telegram bot that transcribes voice messages, audio files, and video notes usi
 - **Multi-format support** — voice messages, audio files, video notes
 - **Privacy-first** — transcriptions auto-expire after 10 minutes, never persisted to disk
 - **Usage statistics** — persistent stats via SQLite (Railway Volume compatible)
-- **Admin notifications** — get DM'd when something goes wrong
+- **Admin notifications** — get DM'd when something goes wrong, and about new
+  users, big uploads and heavy use
 
 ## Setup
 
@@ -66,6 +67,33 @@ UptimeRobot or Healthchecks.io and put its ping URL in `HEARTBEAT_URL`.
 
 `GET /health` on `HEALTH_PORT` remains as an independent check for a process that is
 alive but no longer serving — point an HTTP monitor or Railway's healthcheck at it.
+
+## Activity alerts
+
+Besides errors, admins get a DM when something unusual happens:
+
+- 👋 **New user** — name, @username, ID, language and what their first message
+  was (a command is shown as typed; other messages only by kind, never content).
+- 🐘 **Big upload** — one transcription of at least `ALERT_LONG_AUDIO_MINUTES`
+  (30) or a download of at least `ALERT_LARGE_FILE_MB` (100), with its estimated cost.
+- 📈 **Heavy use** — one user reaching `ALERT_HOURLY_TRANSCRIPTIONS` (15) in an
+  hour or `ALERT_DAILY_AUDIO_MINUTES` (120) of audio in 24 hours.
+
+Direct and secretary transcriptions both count; admins' own activity doesn't.
+After an alert about a user, the same kind of alert about them waits 6 hours.
+`ADMIN_ALERTS=false` turns them all off; `0` (or `ALERT_NEW_USERS=false`) turns
+off one. Users who wrote to the bot before this feature but never transcribed
+anything are announced once, on their next message.
+
+### Weekly report
+
+Every Monday at 07:00 UTC (`WEEKLY_REPORT_WEEKDAY`, `WEEKLY_REPORT_HOUR_UTC`)
+admins get a silent message on the past Monday–Sunday: transcriptions, audio,
+active and new users and estimated API cost, each compared with the week
+before and the 4-week average, plus donations, errors, top users and sources.
+Weeks from before usage events were recorded show "—" rather than a fake jump.
+The first report goes out right after the deploy; `WEEKLY_REPORT=false` turns
+it off.
 
 ## Admin dashboard
 
@@ -155,7 +183,9 @@ src/bot/
 │   ├── audio.py         # ffmpeg audio extraction
 │   ├── local_bot_api.py # Local Bot API server for files over 20 MB
 │   ├── monitoring.py    # Heartbeat pings for downtime alerts
-│   └── notifier.py      # Admin error notifications
+│   ├── notifier.py      # Admin error notifications
+│   ├── alerts.py        # Admin alerts: new users, big uploads, heavy use
+│   └── weekly_report.py # Silent weekly usage report to admins
 ├── storage/
 │   ├── transcription_store.py  # In-memory TTL store
 │   └── statistics.py           # SQLite stats DB

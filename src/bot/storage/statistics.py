@@ -140,6 +140,31 @@ class StatisticsDB:
                 cost_at_last_nudge REAL NOT NULL DEFAULT 0
             )
         """)
+        # Everyone who has written to the bot, so a new user can be told
+        # apart. Seeded from the usage tables so that users from before this
+        # table existed don't count as new.
+        await self._db.execute("""
+            CREATE TABLE IF NOT EXISTS known_users (
+                user_id INTEGER PRIMARY KEY,
+                username TEXT,
+                first_seen_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        await self._db.execute("""
+            INSERT OR IGNORE INTO known_users (user_id, username, first_seen_at)
+            SELECT user_id, username, first_used_at FROM user_statistics
+            UNION ALL
+            SELECT user_id, username, first_used_at FROM secretary_statistics
+            UNION ALL
+            SELECT user_id, username, connected_at FROM secretary_connections
+        """)
+        # Small bits of bot state that must survive restarts.
+        await self._db.execute("""
+            CREATE TABLE IF NOT EXISTS bot_state (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            )
+        """)
         await self._db.commit()
 
     async def close(self) -> None:
@@ -423,6 +448,50 @@ class StatisticsDB:
                 event.output_chars, event.prompt_tokens,
                 event.completion_tokens, event.cost_usd,
             ),
+        )
+        await self._db.commit()
+
+    async def get_recent_transcriptions(
+        self, user_id: int, seconds: int
+    ) -> tuple[int, float, float]:
+        """(count, audio seconds, cost) of the user's transcriptions, direct
+        and secretary, in the last `seconds`."""
+        rows = await self.fetchall(
+            """
+            SELECT COUNT(*), COALESCE(SUM(audio_seconds), 0),
+                   COALESCE(SUM(cost_usd), 0)
+            FROM usage_events
+            WHERE user_id = ? AND kind = ? AND created_at >= datetime('now', ?)
+            """,
+            (user_id, KIND_TRANSCRIPTION, f"-{int(seconds)} seconds"),
+        )
+        count, audio, cost = rows[0]
+        return int(count), float(audio), float(cost)
+
+    # --- Known users ---
+
+    async def register_user(self, user_id: int, username: str | None) -> bool:
+        """Remember the user; True if they had never been seen before."""
+        assert self._db is not None
+        cursor = await self._db.execute(
+            "INSERT OR IGNORE INTO known_users (user_id, username) VALUES (?, ?)",
+            (user_id, username),
+        )
+        await self._db.commit()
+        return cursor.rowcount == 1
+
+    # --- Bot state ---
+
+    async def get_state(self, key: str) -> str | None:
+        rows = await self.fetchall("SELECT value FROM bot_state WHERE key = ?", (key,))
+        return str(rows[0][0]) if rows else None
+
+    async def set_state(self, key: str, value: str) -> None:
+        assert self._db is not None
+        await self._db.execute(
+            "INSERT INTO bot_state (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, value),
         )
         await self._db.commit()
 

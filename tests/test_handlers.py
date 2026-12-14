@@ -436,3 +436,23 @@ async def test_admin_command_ignores_non_admin(handlers: BotHandlers) -> None:
     update = _make_update(user_id=5)
     await handlers.admin_command(update, MagicMock())
     update.message.reply_text.assert_not_awaited()
+
+
+async def test_recorded_transcription_is_checked_for_alerts(
+    notifier: AsyncMock, db: StatisticsDB
+) -> None:
+    from src.bot.services.alerts import ActivityAlerts
+    from src.bot.services.transcription import TranscriptionResult
+
+    alerts = AsyncMock(spec=ActivityAlerts)
+    handlers = BotHandlers(
+        transcriber=MagicMock(), summarizer=MagicMock(), notifier=notifier,
+        store=MagicMock(), stats_db=db, max_audio_duration=3600, alerts=alerts,
+    )
+    await handlers._record_transcription(
+        _user(), "voice", 90, TranscriptionResult(text="hi"),
+        download_bytes=5000, upload_bytes=5000,
+    )
+    event = alerts.check_usage.await_args.args[0]
+    assert (event.user_id, event.source, event.audio_seconds) == (42, "voice", 90)
+    assert event.download_bytes == 5000
